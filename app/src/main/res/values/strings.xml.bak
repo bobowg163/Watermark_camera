@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Watermark camera</string>
+    <string name="watermark_hint">Watermark label</string>
+    <string name="camera_permission_required">Camera permission is required to capture photos.</string>
+    <string name="capture_success">Capture saved with watermark.</string>
+    <string name="capture_failed">Unable to capture photo.</string>
+    <string name="camera_permission_message">Grant camera access to preview and capture watermarked shots.</string>
+    <string name="request_permission">Grant camera access</string>
+    <string name="capture_in_progress">Capture in progress</string>
+    <string name="capture_photo">Capture photo</string>
+    <string name="recent_capture">Latest capture</string>
+</resources>
