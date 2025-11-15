@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.example.watermarkcamera.ui.WatermarkCameraRoute
 import com.example.watermarkcamera.ui.theme.WatermarkCameraTheme
 
 class MainActivity : ComponentActivity() {

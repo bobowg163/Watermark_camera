@@ -13,6 +13,7 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.view.LifecycleCameraController
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import com.example.watermarkcamera.WatermarkPayload
 import com.example.watermarkcamera.watermark.WatermarkFormatter
 import java.io.File
 import java.io.FileOutputStream
@@ -31,15 +32,19 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  */
 class WatermarkImageProcessor(private val context: Context) {
 
-    suspend fun captureAndWatermark(
+    suspend fun capturePhoto(
         controller: LifecycleCameraController,
-        baseLabel: String
-    ): Uri {
-        val photoFile = createOutputFile()
-        val savedUri = takePhoto(controller, photoFile)
-        return withContext(Dispatchers.IO) {
-            applyWatermark(photoFile, WatermarkFormatter.buildWatermark(baseLabel))
-            savedUri
+        payload: WatermarkPayload
+    ): Uri? {
+        try {
+            val photoFile = createOutputFile()
+            val savedUri = takePhoto(controller, photoFile)
+            return withContext(Dispatchers.IO) {
+                applyWatermark(photoFile, WatermarkFormatter.buildWatermark(payload))
+                savedUri
+            }
+        } catch (e: Exception) {
+            return null
         }
     }
 

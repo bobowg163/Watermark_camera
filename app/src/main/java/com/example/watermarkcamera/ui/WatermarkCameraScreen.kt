@@ -7,24 +7,33 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.view.LifecycleCameraController
-import androidx.camera.view.PreviewView
 import androidx.camera.view.CameraController
+import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -32,12 +41,10 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,14 +55,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.example.watermarkcamera.R
 import com.example.watermarkcamera.WatermarkCameraViewModel
@@ -68,8 +74,6 @@ fun WatermarkCameraRoute(
     viewModel: WatermarkCameraViewModel,
     modifier: Modifier = Modifier
 ) {
-    modifier: Modifier = Modifier
-) {
     val context = LocalContext.current
     val appContext = context.applicationContext
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -79,12 +83,9 @@ fun WatermarkCameraRoute(
         WatermarkImageProcessor(appContext)
     }
 
-    var watermarkText by rememberSaveable { mutableStateOf("Watermark Camera") }
-    var lastPhotoUri by rememberSaveable { mutableStateOf<String?>(null) }
-    var isCapturing by remember { mutableStateOf(false) }
-
-    val permissionState = rememberCameraPermissionState()
-    var hasRequestedPermission by rememberSaveable { mutableStateOf(false) }
+    val uiState by viewModel.uiState.collectAsState()
+    val cameraPermissionState = rememberCameraPermissionState()
+    val locationPermissionState = rememberLocationPermissionState()
 
     val cameraController = remember {
         LifecycleCameraController(context).apply {
@@ -93,17 +94,17 @@ fun WatermarkCameraRoute(
         }
     }
 
-    DisposableEffect(lifecycleOwner, permissionState.hasPermission) {
-        if (permissionState.hasPermission) {
+    DisposableEffect(lifecycleOwner, cameraPermissionState.hasPermission) {
+        if (cameraPermissionState.hasPermission) {
             cameraController.bindToLifecycle(lifecycleOwner)
         }
         onDispose { cameraController.unbind() }
     }
 
-    LaunchedEffect(permissionState.hasPermission) {
-        if (!permissionState.hasPermission && !hasRequestedPermission) {
-            hasRequestedPermission = true
-            permissionState.requestPermission()
+    LaunchedEffect(uiState.statusMessage) {
+        uiState.statusMessage?.let { message ->
+            snackbarHostState.showSnackbar(message)
+            viewModel.consumeStatusMessage()
         }
     }
 
@@ -121,56 +122,66 @@ fun WatermarkCameraRoute(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             CameraPreviewCard(
-                hasPermission = permissionState.hasPermission,
-                onRequestPermission = permissionState.requestPermission,
+                hasPermission = cameraPermissionState.hasPermission,
+                onRequestPermission = cameraPermissionState.requestPermission,
                 controller = cameraController,
-                watermarkLabel = watermarkText
+                watermarkLabel = uiState.title.ifBlank { stringResource(R.string.watermark_hint) }
             )
 
             OutlinedTextField(
-                value = watermarkText,
-                onValueChange = { watermarkText = it },
-                label = { Text(text = stringResource(R.string.watermark_hint)) },
+                value = uiState.title,
+                onValueChange = viewModel::updateTitle,
+                label = { Text(stringResource(R.string.watermark_hint)) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
 
-            CaptureControls(
-                isCapturing = isCapturing,
-                onCaptureClick = {
-                    if (!permissionState.hasPermission) {
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(
-                                message = stringResource(R.string.camera_permission_required)
-                            )
-                        }
-                        return@CaptureControls
+            LocationWeatherCard(
+                locationText = uiState.locationText,
+                weatherText = uiState.weatherText,
+                isRefreshing = uiState.isFetchingLocation,
+                onRequestRefresh = {
+                    if (locationPermissionState.hasPermission) {
+                        viewModel.refreshLocationWeather()
+                    } else {
+                        locationPermissionState.requestPermission()
                     }
-                    coroutineScope.launch {
-                        try {
-                            isCapturing = true
-                            val uri = watermarkProcessor.captureAndWatermark(
-                                controller = cameraController,
-                                baseLabel = watermarkText
-                            )
-                            lastPhotoUri = uri.toString()
-                            snackbarHostState.showSnackbar(
-                                message = stringResource(R.string.capture_success)
-                            )
-                        } catch (error: Exception) {
-                            snackbarHostState.showSnackbar(
-                                message = error.localizedMessage
-                                    ?: stringResource(R.string.capture_failed)
-                            )
-                        } finally {
-                            isCapturing = false
+                }
+            )
+
+            CaptureControls(
+                isCapturing = uiState.isSavingPhoto,
+                onCaptureClick = {
+                    if (!cameraPermissionState.hasPermission) {
+                        cameraPermissionState.requestPermission()
+                    } else {
+                        coroutineScope.launch {
+                            viewModel.markCaptureInProgress()
+                            try {
+                                val payload = viewModel.buildWatermarkPayload()
+                                val uri = watermarkProcessor.capturePhoto(cameraController, payload)
+                                if (uri != null) {
+                                    viewModel.onCaptureResult(
+                                        context.getString(R.string.capture_success),
+                                        uri
+                                    )
+                                } else {
+                                    viewModel.onCaptureFailure(
+                                        context.getString(R.string.capture_failed)
+                                    )
+                                }
+                            } catch (_: Exception) {
+                                viewModel.onCaptureFailure(
+                                    context.getString(R.string.capture_failed)
+                                 )
+                            }
                         }
                     }
                 }
             )
 
             CapturedPhotoPreview(
-                uri = lastPhotoUri?.toUri(),
+                uri = uiState.lastSavedUri,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -186,44 +197,108 @@ private fun CameraPreviewCard(
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(3f / 4f),
-        shape = RoundedCornerShape(24.dp)
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp)
     ) {
-        Box {
+        Box(modifier = Modifier.aspectRatio(4f / 3f)) {
             if (hasPermission) {
-                CameraPreview(controller = controller)
+                AndroidView(
+                    factory = { context ->
+                        PreviewView(context).apply {
+                            this.controller = controller
+                            scaleType = PreviewView.ScaleType.FILL_CENTER
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                WatermarkOverlay(
+                    label = watermarkLabel,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp)
+                )
             } else {
                 PermissionRequest(
                     onGrantClick = onRequestPermission,
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            WatermarkOverlay(
-                label = watermarkLabel,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp)
-            )
         }
     }
 }
 
 @Composable
-private fun CameraPreview(
-    controller: LifecycleCameraController,
+private fun LocationWeatherCard(
+    locationText: String,
+    weatherText: String,
+    isRefreshing: Boolean,
+    onRequestRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    AndroidView(
-        modifier = modifier.fillMaxSize(),
-        factory = { context ->
-            PreviewView(context).apply {
-                this.controller = controller
-                this.scaleType = PreviewView.ScaleType.FILL_CENTER
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.location_placeholder),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                IconButton(
+                    onClick = onRequestRefresh,
+                    enabled = !isRefreshing
+                ) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh location and weather"
+                        )
+                    }
+                }
             }
+
+            if (isRefreshing) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.LocationOn,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = locationText.ifBlank { stringResource(R.string.location_placeholder) },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+
+            Text(
+                text = weatherText.ifBlank { stringResource(R.string.weather_placeholder) },
+                style = MaterialTheme.typography.bodyMedium
+            )
         }
-    )
+    }
 }
 
 @Composable
@@ -277,10 +352,9 @@ private fun CaptureControls(
         contentAlignment = Alignment.Center
     ) {
         FloatingActionButton(
-            onClick = onCaptureClick,
+            onClick = { if (!isCapturing) onCaptureClick() },
             shape = CircleShape,
-            containerColor = MaterialTheme.colorScheme.primary,
-            enabled = !isCapturing
+            containerColor = MaterialTheme.colorScheme.primary
         ) {
             Icon(
                 imageVector = if (isCapturing) Icons.Default.Refresh else Icons.Default.CameraAlt,
@@ -346,6 +420,34 @@ private fun rememberCameraPermissionState(): CameraPermissionState {
     ) {
         if (!granted) {
             launcher.launch(Manifest.permission.CAMERA)
+        }
+    }
+}
+
+private data class LocationPermissionState(
+    val hasPermission: Boolean,
+    val requestPermission: () -> Unit
+)
+
+@Composable
+private fun rememberLocationPermissionState(): LocationPermissionState {
+    val context = LocalContext.current
+    var granted by rememberSaveable {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted = it }
+    return LocationPermissionState(
+        hasPermission = granted
+    ) {
+        if (!granted) {
+            launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
         }
     }
 }
